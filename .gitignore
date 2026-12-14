@@ -1,0 +1,5 @@
+/target
+*.db
+/graphify-out/
+.zed/
+.DS_Store

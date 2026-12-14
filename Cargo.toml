@@ -1,0 +1,63 @@
+[package]
+name = "romi"
+version = "0.1.0"
+description = "Copy once, find it forever — a lossless clipboard history tool for macOS and Windows"
+edition = "2024"
+
+[dependencies]
+# 开 component 只为了 TextInput：gpui 核心不带文本输入控件，
+# 自己写要连中文 IME 一起实现。tree-sitter 等重特性仍是关的。
+gpui-kit = { version = "0.13", default-features = false, features = ["gpui-pre", "assets", "component"] }
+# bundled 自带 SQLite C 源码，mac/win 都不依赖系统库
+rusqlite = { version = "0.43", features = ["bundled"] }
+clipboard-rs = "0.3"
+# 已在 gpui 的依赖树里，直接拿来解 file:// URL（percent-decoding + localhost + 盘符）
+url = "2.5"
+# 日志门面。gpui / clipboard-rs / tray-icon 内部也用它，装上 logger 就一并收进来 ——
+# 那些库的 warn 正是最难查的一类问题（UTI 非法、窗口创建失败、热键被独占）。
+log = "0.4"
+# 日志的本地时间戳。已在 gpui 依赖树内，只开 local-offset 取本地时区偏移，
+# 日期字符串自己 format!，不开 macros/formatting（少两个 proc-macro 编译单元）。
+time = { version = "0.3", features = ["local-offset"] }
+# 系统语言。已在 gpui 依赖树内（它自己也用），版本对齐不引新树。
+sys-locale = "0.3"
+global-hotkey = "0.11"
+tray-icon = "0.28"
+# 托盘图标要把 SVG 栅格化成 RGBA。resvg 已在 gpui 依赖树内（它自己也用），
+# 版本对齐、不引新树；关掉默认特性，我们只画路径，不要字体和位图。
+resvg = { version = "0.49", default-features = false }
+
+[build-dependencies]
+# 把 icon/Romi.ico 嵌进 exe，资源管理器/任务栏才有图标。
+# 不按 target 分组：build-dependencies 的 cfg 判定跟着宿主走，
+# 交叉编译时会误判，所以放通用段，在 build.rs 里按 CARGO_CFG_TARGET_OS 决定要不要用。
+winresource = "0.1"
+
+# 全局鼠标坐标。两者都已在 gpui 依赖树内，版本对齐，不引新树。
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+objc2-service-management = { version = "0.3", features = ["SMAppService"] }
+
+# 只给 test_files_survive_restore 用：clipboard-rs 只暴露扁平格式列表，
+# 看不出 pasteboard item 边界，而「所有表示在同一个 item 上」正是文件保真的判据。
+# 版本与 clipboard-rs 的对齐，不引新树；不进 release 二进制。
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }
+
+[profile.release]
+# 体积三板斧：跨 crate 去死代码 + 单编译单元 + 去符号表。
+# 不用 panic="abort"：gpui-base 文本选区路径靠 catch_unwind 保证作用域栈弹出。
+# 不用 opt-level="z"：渲染热路径换体积不值，28MB 内存占用是卖点，速度也是。
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

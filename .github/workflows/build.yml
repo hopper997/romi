@@ -1,0 +1,67 @@
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # gpui 的 release 构建要用 Windows SDK 的 fxc.exe 编译 HLSL，
+      # windows-latest 自带 SDK，build.rs 会自己从注册表找到它。
+      - run: cargo build --release
+      - id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: romi-windows-x64-unsigned
+          path: target/release/romi.exe
+      # SignPath Foundation 给开源项目的免费代码签名。私钥在他们那边，
+      # 这里只是把上面那个 artifact 交过去、等签完再下载回来。
+      # 没配 SIGNPATH_API_TOKEN（还没申请到 / fork 构建）时整步跳过，
+      # 产物照样出，只是未签名 —— 构建不会因为签名没配好而红。
+      - id: sign
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v2
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.å }}
+          project-slug: romi
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: romi-windows-x64
+          path: ${{ steps.sign.outcome == 'success' && 'signed/romi.exe' || 'target/release/romi.exe' }}
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: 组装 .app
+        run: |
+          APP=Romi.app
+          mkdir -p "$APP/Contents/MacOS"
+          cp target/release/romi "$APP/Contents/MacOS/romi"
+          cp packaging/Info.plist "$APP/Contents/Info.plist"
+          mkdir -p "$APP/Contents/Resources"
+          cp icon/Romi.icns "$APP/Contents/Resources/Romi.icns"
+          # ad-hoc 签名：Apple Silicon 上二进制必须有签名才能跑，这是免费的顶点。
+          # 没有 Developer ID 就不能公证，用户首次打开要手动放行，见 README。
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" Romi-macOS-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: romi-macos-arm64
+          path: Romi-macOS-arm64.zip
