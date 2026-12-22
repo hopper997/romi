@@ -9,14 +9,14 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # gpui 的 release 构建要用 Windows SDK 的 fxc.exe 编译 HLSL，
       # windows-latest 自带 SDK，build.rs 会自己从注册表找到它。
       - run: cargo build --release
       - id: unsigned
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: romi-windows-x64-unsigned
           path: target/release/romi.exe
@@ -45,7 +45,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
@@ -61,7 +61,7 @@ jobs:
           # 没有 Developer ID 就不能公证，用户首次打开要手动放行，见 README。
           codesign --force --deep --sign - "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" Romi-macOS-arm64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: romi-macos-arm64
           path: Romi-macOS-arm64.zip
@@ -75,12 +75,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
         with:
           name: romi-windows-x64
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: romi-macos-arm64
           path: dist
