@@ -1,6 +1,6 @@
 [package]
 name = "romi"
-version = "0.1.0"
+version = "0.1.1"
 description = "Copy once, find it forever — a lossless clipboard history tool for macOS and Windows"
 edition = "2024"
 
