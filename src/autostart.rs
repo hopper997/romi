@@ -28,11 +28,17 @@ pub fn enabled() -> bool {
     {
         use objc2_service_management::SMAppServiceStatus as S;
         // RequiresApproval = 已登记但用户在系统设置里关掉了，开关要显示成关
-        matches!(unsafe { objc2_service_management::SMAppService::mainAppService().status() }, S::Enabled)
+        matches!(
+            unsafe { objc2_service_management::SMAppService::mainAppService().status() },
+            S::Enabled
+        )
     }
     #[cfg(target_os = "windows")]
     {
-        reg().args(["query", KEY, "/v", VALUE]).output().is_ok_and(|o| o.status.success())
+        reg()
+            .args(["query", KEY, "/v", VALUE])
+            .output()
+            .is_ok_and(|o| o.status.success())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -59,9 +65,13 @@ fn set_inner(on: bool) -> Result<(), String> {
         let _ = exe;
         remove_legacy_agent();
         let r = if on {
-            unsafe { objc2_service_management::SMAppService::mainAppService().registerAndReturnError() }
+            unsafe {
+                objc2_service_management::SMAppService::mainAppService().registerAndReturnError()
+            }
         } else {
-            unsafe { objc2_service_management::SMAppService::mainAppService().unregisterAndReturnError() }
+            unsafe {
+                objc2_service_management::SMAppService::mainAppService().unregisterAndReturnError()
+            }
         };
         r.map_err(|e| {
             format!(
@@ -74,13 +84,18 @@ fn set_inner(on: bool) -> Result<(), String> {
     {
         // 用系统自带的 reg.exe，省一个注册表 API 的 feature
         let out = if on {
-            reg().args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/d", &exe, "/f"]).output()
+            reg()
+                .args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/d", &exe, "/f"])
+                .output()
         } else {
             reg().args(["delete", KEY, "/v", VALUE, "/f"]).output()
         };
         match out {
             Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => Err(format!("改注册表失败: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Ok(o) => Err(format!(
+                "改注册表失败: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
             Err(e) => Err(format!("调 reg.exe 失败: {e}")),
         }
     }

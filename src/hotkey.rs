@@ -16,6 +16,13 @@ pub fn register() -> Result<GlobalHotKeyManager, String> {
     manager
         .register(HotKey::new(Some(mods), Code::KeyC))
         .map_err(|e| e.to_string())?;
-    log::info!("热键已注册 {}", if cfg!(target_os = "macos") { "⌘⇧C" } else { "Ctrl+Shift+C" });
+    log::info!(
+        "热键已注册 {}",
+        if cfg!(target_os = "macos") {
+            "⌘⇧C"
+        } else {
+            "Ctrl+Shift+C"
+        }
+    );
     Ok(manager)
 }

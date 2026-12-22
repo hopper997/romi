@@ -75,6 +75,39 @@ pub fn text_w(text: &str, sz: f32, bold: bool, window: &mut Window, cx: &mut App
         .width
 }
 
+/// 把原始 PNG 降采样成缩略图，交给 `ImageSource::Render` 直接画。
+///
+/// **不能把原图喂给 `ImageSource::Image`**：那条路走 gpui 的 App 级资产缓存
+/// （app.rs 的 `asset_entry`），按 id 缓存**解码后的整幅位图且永不淘汰** ——
+/// 一张 2940×1724 的截图就是 20MB，窗口关了也不释放，滚几十张就上百 MB。
+/// Render 分支不入那个缓存，缓存改挂在 Popup 上，窗口一关就全没了。
+///
+/// 上限取显示框的 2 倍（Retina 下刚好一像素对一像素），再大纯属浪费。
+pub fn thumbnail(png: &[u8]) -> Option<RenderImage> {
+    let img = image::load_from_memory(png).ok()?.to_rgba8();
+    let (max_w, max_h) = (
+        (theme::IMG_MAX_W * 2.) as u32,
+        ((theme::IMG_ROW_H - 2. * theme::IMG_PAD) * 2.) as u32,
+    );
+    let (w, h) = (img.width(), img.height());
+    let mut buf = if w > max_w || h > max_h {
+        let s = (max_w as f32 / w as f32).min(max_h as f32 / h as f32);
+        image::imageops::resize(
+            &img,
+            ((w as f32 * s) as u32).max(1),
+            ((h as f32 * s) as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        img
+    };
+    // gpui 的 RenderImage 要 BGRA（它自己解码时也是这么原地换的）
+    for p in buf.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    Some(RenderImage::new(vec![image::Frame::new(buf)]))
+}
+
 actions!(romi, [Copy, Pin, Dismiss, ToggleTheme]);
 
 pub fn init(cx: &mut App) {
@@ -104,6 +137,38 @@ mod tests {
     use std::path::Path;
     // gpui_kit::* 会带进它自己的 #[test] 属性宏，这里要用标准的那个
     use ::core::prelude::v1::test;
+
+    /// 缩略图必须降到显示框 2 倍以内，且保持长宽比 —— 原图直接进 gpui 会常驻 20MB/张。
+    #[test]
+    fn test_thumbnail_downscales_and_keeps_aspect() {
+        let big = image::RgbaImage::from_pixel(2940, 1724, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(big)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let t = thumbnail(&png).unwrap();
+        let s = t.size(0);
+        assert!(s.width.0 <= 500 && s.height.0 <= 148, "没降采样: {s:?}");
+        assert!(s.width.0 > 0 && s.height.0 > 0);
+        // 长宽比误差在取整范围内
+        let r = s.width.0 as f32 / s.height.0 as f32;
+        assert!((r - 2940. / 1724.).abs() < 0.05, "比例被拉变形: {r}");
+        // 解码后的字节数就是内存占用，必须远小于原图的 20MB
+        assert!(t.as_bytes(0).unwrap().len() < 500 * 148 * 4 + 1);
+
+        // 小图不放大
+        let small = image::RgbaImage::from_pixel(20, 10, image::Rgba([0, 0, 0, 255]));
+        let mut png2 = Vec::new();
+        image::DynamicImage::ImageRgba8(small)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png2),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        assert_eq!(thumbnail(&png2).unwrap().size(0).width.0, 20);
+        // 解不开就退回类型图标，不能 panic
+        assert!(thumbnail(&[1, 2, 3]).is_none());
+    }
 
     /// 提示要摆完整原文，不是入库时截短的 title；没有文本表示时退回 title。
     #[test]

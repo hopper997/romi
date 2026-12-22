@@ -13,6 +13,14 @@
   <!-- 托盘常驻，不在 Dock 显示图标 -->
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- 文件访问用途说明。历史里存的是文件路径，取用时要让粘贴方有权打开那个文件：
+       macOS 只在写入方自己有权访问时才给 pasteboard 附沙箱扩展令牌。
+       没有这几个 key，系统授权框根本弹不出来。文案会显示给用户，用中文。 -->
+  <key>NSDesktopFolderUsageDescription</key><string>Romi 需要访问桌面文件夹，才能把你复制过的桌面文件放回剪贴板供粘贴。</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Romi 需要访问文稿文件夹，才能把你复制过的文稿文件放回剪贴板供粘贴。</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Romi 需要访问下载文件夹，才能把你复制过的下载文件放回剪贴板供粘贴。</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Romi 需要访问外置卷，才能把你复制过的外置卷文件放回剪贴板供粘贴。</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Romi 需要访问网络卷，才能把你复制过的网络卷文件放回剪贴板供粘贴。</string>
   <key>CFBundleIconFile</key><string>Romi</string>
 </dict>
 </plist>

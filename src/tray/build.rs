@@ -41,7 +41,9 @@ pub fn build() -> Result<TrayIcon, String> {
         limits
             .append(&MenuItem::with_id(
                 format!("{LIMIT_PREFIX}{n}"),
-                crate::i18n::s().menu_limit_item.replace("{}", &n.to_string()),
+                crate::i18n::s()
+                    .menu_limit_item
+                    .replace("{}", &n.to_string()),
                 true,
                 None,
             ))

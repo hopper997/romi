@@ -71,6 +71,65 @@ fn is_password_page(url: &str) -> bool {
 /// file-url 已经完整表达了文件，这些私有派生数据丢掉不影响保真。
 const FINDER_PRIVATE: &[&str] = &["com.apple.finder.noderef"];
 
+/// 系统桥接出来的纯文本表示（只在 mac）。Finder ⌘C 只写 `public.file-url`，
+/// utf8/utf16 是别人读的时候系统现生成的。存下来再显式写回，粘贴方一看「有现成文本」
+/// 就直接取文件名，不去要文件了 —— 复制 jpeg 粘出来是「俺不中了.jpeg」几个字。
+/// **只丢内容恰好等于文件名的那些**：从编辑器复制一段路径时 file-url 和文本正文一样，
+/// 那种文本是用户真要粘的东西，一刀切会把它丢掉。
+const BRIDGED_TEXT: &[&str] = &[
+    "public.utf8-plain-text",
+    "public.utf16-external-plain-text",
+    "public.utf16-plain-text",
+];
+
+/// 这份表示是不是「文件名文本」——内容 trim 后等于某个文件路径的 basename。
+/// mac 存的是裸路径，Windows 可能是 file:// URL，两种都解一遍。
+#[cfg(target_os = "macos")]
+fn is_bridged_name(contents: &[(String, Vec<u8>)], format: &str, bytes: &[u8]) -> bool {
+    if !BRIDGED_TEXT.contains(&format) {
+        return false;
+    }
+    let text = decode_text(format, bytes);
+    contents
+        .iter()
+        .filter(|(f, _)| f == fmt::FILE)
+        .any(|(_, b)| {
+            let raw = String::from_utf8_lossy(b);
+            let path = url::Url::parse(raw.trim())
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| raw.into_owned());
+            std::path::Path::new(&path)
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().trim() == text.trim())
+        })
+}
+
+/// 文本表示解成 String。utf16 带 BOM，按 BOM 定字节序；没 BOM 按小端（mac 桥接就是小端）。
+#[cfg(target_os = "macos")]
+fn decode_text(format: &str, bytes: &[u8]) -> String {
+    if !format.contains("utf16") {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let (big, body) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (false, rest),
+        [0xFE, 0xFF, rest @ ..] => (true, rest),
+        _ => (false, bytes),
+    };
+    let u: Vec<u16> = body
+        .chunks_exact(2)
+        .map(|c| {
+            if big {
+                u16::from_be_bytes([c[0], c[1]])
+            } else {
+                u16::from_le_bytes([c[0], c[1]])
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&u)
+}
+
 /// 单种格式的字节上限。截图可能几十 MB，无上限会把库撑爆。
 const MAX_FORMAT_BYTES: usize = 32 * 1024 * 1024;
 
@@ -105,7 +164,10 @@ pub fn capture(ctx: &ClipboardContext) -> Vec<(String, Vec<u8>)> {
 
     // 浏览器密码页的复制不打敏感标记，靠源 URL 认（见 PASSWORD_PAGE_PREFIXES）。
     // 只记命中标记，URL 本身不进日志 —— 它带着域名，算内容。
-    for f in formats.iter().filter(|f| SOURCE_URL_FORMATS.contains(&f.as_str())) {
+    for f in formats
+        .iter()
+        .filter(|f| SOURCE_URL_FORMATS.contains(&f.as_str()))
+    {
         if let Ok(b) = ctx.get_buffer(f) {
             if is_password_page(&String::from_utf8_lossy(&b)) {
                 log::info!("隐私过滤，整条跳过 命中=浏览器密码页");
@@ -142,6 +204,12 @@ pub fn capture(ctx: &ClipboardContext) -> Vec<(String, Vec<u8>)> {
     // ponytail: 一刀切按「有文件就丢图片」，从照片类 App 复制「既是文件又是图」的内容时
     // 只会剩文件。真要区分就得按 pasteboard item 分组存，那是 db schema 的改动。
     let is_files = out.iter().any(|(f, _)| f == fmt::FILE);
+    // 文件条目里的纯文本是系统桥接的派生表示，不是用户复制的内容（见 BRIDGED_TEXT）
+    #[cfg(target_os = "macos")]
+    if is_files {
+        let snapshot = out.clone();
+        out.retain(|(f, b)| !is_bridged_name(&snapshot, f, b));
+    }
 
     // 2) 枚举到的具名格式原样取字节 —— 富文本保真靠这一步（public.rtf / public.html /
     //    Rich Text Format / HTML Format 等）。跳过已处理的内置格式，避免重复。
@@ -182,7 +250,9 @@ pub fn capture(ctx: &ClipboardContext) -> Vec<(String, Vec<u8>)> {
             "读到 {} 种表示 {} 字节：{:?}",
             out.len(),
             out.iter().map(|(_, b)| b.len()).sum::<usize>(),
-            out.iter().map(|(f, b)| (f.as_str(), b.len())).collect::<Vec<_>>()
+            out.iter()
+                .map(|(f, b)| (f.as_str(), b.len()))
+                .collect::<Vec<_>>()
         );
     }
     out
@@ -211,6 +281,11 @@ pub fn restore(ctx: &ClipboardContext, contents: &[(String, Vec<u8>)]) -> Result
 
     for (format, bytes) in contents {
         let f = format.as_str();
+        // 旧条目存过桥接出来的文件名文本，写回一并滤掉，否则粘贴方取文本不取文件
+        #[cfg(target_os = "macos")]
+        if is_files && is_bridged_name(contents, f, bytes) {
+            continue;
+        }
         if is_files && crate::formats::IMAGE_FORMATS.contains(&f) {
             continue;
         }
@@ -226,22 +301,9 @@ pub fn restore(ctx: &ClipboardContext, contents: &[(String, Vec<u8>)]) -> Result
             ));
         } else if f == fmt::FILE {
             let path = String::from_utf8_lossy(bytes).into_owned();
-            // mac：file-url 必须和文本等表示落在**同一个** pasteboard item 上。
-            // ClipboardContent::Files 走 writeObjects(NSURL)，会另开一个只含 file-url 的
-            // item，原本一体的内容被拆成两条 —— 按 item 取内容的应用（Finder / 微信这类）
-            // 就只看到文件名文本，粘出来是名字不是文件。所以单文件直接当普通格式写回。
-            // ponytail: 多文件仍需多 item，clipboard-rs 给不了，退回 Files（Finder 能读
-            // NSURL 列表）。要彻底修就得自己调 NSPasteboard 写 N 个 item。
-            #[cfg(target_os = "macos")]
-            if contents.iter().filter(|(f, _)| f == fmt::FILE).count() == 1 {
-                if let Ok(url) = url::Url::from_file_path(&path) {
-                    items.push(ClipboardContent::Other(
-                        f.to_string(),
-                        url.as_str().as_bytes().to_vec(),
-                    ));
-                    continue;
-                }
-            }
+            // mac：只收集路径，写回交给 restore_mac() 的 writeObjects:[NSURL]
+            // （附沙箱扩展令牌，一个文件一个 item，多文件天然就对）。
+            // Windows 仍走 ClipboardContent::Files。
             files.push(path);
         } else if cfg!(target_os = "windows") && f.starts_with("CF_") {
             // 剩下的 CF_* 都是预定义数字格式，set_buffer 会把它们注册成同名自定义格式，
@@ -255,17 +317,10 @@ pub fn restore(ctx: &ClipboardContext, contents: &[(String, Vec<u8>)]) -> Result
             items.push(ClipboardContent::Other(f.to_string(), bytes.clone()));
         }
     }
-    // mac：file-url 必须是 item 的**第一个** type。Finder 原生 ⌘C 就是 file-url 在最前，
-    // 而 capture 是「先探文本再探文件」，入库顺序把文本排到了第一位 ——
-    // 按 types[0] 判类型的应用会把这条当文本，粘出来是文件名不是文件。
-    // 只在 mac 调整：Windows 那边图片必须占第一位（set_image 会先 empty）。
+    // mac：文件走自己的 NSPasteboard 写入，不进 clipboard-rs 那条路（见 restore_mac）。
     #[cfg(target_os = "macos")]
-    if let Some(i) = items
-        .iter()
-        .position(|c| matches!(c, ClipboardContent::Other(f, _) if f == fmt::FILE))
-    {
-        let file = items.remove(i);
-        items.insert(0, file);
+    if !files.is_empty() {
+        return restore_mac(&files);
     }
     if !files.is_empty() {
         items.push(ClipboardContent::Files(files));
@@ -274,9 +329,77 @@ pub fn restore(ctx: &ClipboardContext, contents: &[(String, Vec<u8>)]) -> Result
         log::warn!("写回：过滤后没有可写的表示");
         return Err("没有可写回的内容".into());
     }
+    let n = items.len();
     let r = ctx.set(items).map_err(|e| e.to_string());
     match &r {
-        Ok(()) => log::debug!("写回成功 {} 种表示", contents.len()),
+        // 记写回后**剪贴板实际的**格式名，不是我们打算写的那几份 ——
+        // 「粘贴出来不对」时这行是唯一能分清「写错了」还是「粘贴方读错了」的证据。
+        // 只有格式名，没有内容。
+        Ok(()) => log::info!(
+            "写回成功 {n} 种表示，剪贴板现有 {:?}",
+            ctx.available_formats().unwrap_or_default()
+        ),
+        Err(e) => log::error!("写回失败: {e}"),
+    }
+    r
+}
+
+/// mac 的文件写回：**必须走 `writeObjects:[NSURL]`，不能用 `setData:forType:` 塞字节。**
+///
+/// clipboard-rs 的 `ClipboardContent::Other("public.file-url", url_bytes)` 只写裸数据，
+/// **不附带沙箱扩展授权令牌**，粘贴方拿到 URL 也无权打开那个文件。
+/// `writeObjects:[NSURL]` 由 AppKit 附令牌，和 Finder ⌘C 走的是同一条路。
+///
+/// **前提是写入方自己有权访问那个文件。** 双击 / 开机自启（LaunchServices）起来的 Romi
+/// 是独立 TCC 身份，没有桌面/文稿/下载文件夹的访问权；从终端直接执行则继承终端的权限。
+/// 所以「双击坏、终端好」，日志里的 `sandbox_extension_consume failed: Operation not permitted`
+/// 就是令牌消费失败。2026-12-22 实测：同一个 jpeg 放 ~/Desktop 粘不出东西，
+/// 放 /Users/Shared（不受 TCC 保护）就正常。解法见 packaging/Info.plist 的用途说明 +
+/// 系统设置里给 Romi 授「完全磁盘访问权限」。
+///
+/// 一个文件一个 pasteboard item，多文件天然就对（旧代码单文件才特殊处理，多文件退回
+/// `Files` 会另开 item）。文件条目只写文件表示：文本是文件名、图片是图标或渲染预览，
+/// 都是派生数据，写进去反而让粘贴方贴出文件名或一张图。
+#[cfg(target_os = "macos")]
+fn restore_mac(files: &[String]) -> Result<(), String> {
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    // 先确认/申请文件访问权限，再动剪贴板。
+    // macOS 只在写入方自己有权访问时才附沙箱扩展令牌，否则粘贴方拿到 URL 也打不开。
+    // **TCC 没有查询权限的 API，唯一触发方式是真去访问一次**：从没问过就会弹系统授权框
+    // （文案来自 Info.plist 的 NS*UsageDescription），已允许则无感通过，已拒绝则不会再弹。
+    // 放在 clearContents 之前：授权框是阻塞的，先清剪贴板会让用户答框期间剪贴板是空的。
+    // File::open 不读内容，只拿句柄，大文件也不费。
+    for p in files {
+        if let Err(e) = std::fs::File::open(p) {
+            // 隐私：路径是内容，只记错误类型。拒绝过就只能去系统设置改，这里提示去处。
+            log::warn!(
+                "文件访问被拒（{e}），粘贴方可能打不开；需在系统设置 → 隐私与安全性里给 Romi 授权"
+            );
+        }
+    }
+
+    let r = autoreleasepool(|_| {
+        let urls: Vec<_> = files
+            .iter()
+            .map(|p| {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(p));
+                ProtocolObject::from_retained(url)
+            })
+            .collect();
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        if pb.writeObjects(&NSArray::from_retained_slice(&urls)) {
+            Ok(())
+        } else {
+            Err("writeObjects 失败".to_string())
+        }
+    });
+    match &r {
+        Ok(()) => log::info!("写回成功 {} 个文件（writeObjects:NSURL）", files.len()),
         Err(e) => log::error!("写回失败: {e}"),
     }
     r
@@ -401,7 +524,8 @@ mod tests_files {
         {
             let types =
                 single_item_types(&ctx).expect("file-url 和文本被拆进了不同的 pasteboard item");
-            assert_eq!(types.len(), 2, "文件复制只该留 file-url + 文本两份表示");
+            // 文本是系统桥接的派生表示，显式写回会让粘贴方取文件名不取文件
+            assert_eq!(types.len(), 1, "文件复制只该留 file-url 一份表示");
             // 顺序也是保真的一部分：Finder 原生 ⌘C 就是 file-url 第一
             assert_eq!(
                 types[0],
@@ -415,15 +539,113 @@ mod tests_files {
         }
     }
 
+    /// mac 文件写回的契约：**每个文件一个 pasteboard item**，且只含 file-url。
+    /// 这是 restore_mac 存在的理由（writeObjects:[NSURL] 才附沙箱扩展令牌），
+    /// 顺带守住多文件 —— 旧代码单文件才特殊处理，多文件会挤进一个 Files 变体。
+    /// 需要真实剪贴板（跑完还原）：cargo test test_multi_file_items -- --ignored
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "macos")]
+    fn test_multi_file_items() {
+        use objc2::rc::autoreleasepool;
+        use objc2_app_kit::NSPasteboard;
+        let ctx = ClipboardContext::new().unwrap();
+        let backup = capture(&ctx);
+        let dir = std::env::temp_dir().join("romi_multi_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<String> = ["甲.txt", "乙.txt"]
+            .iter()
+            .map(|n| {
+                let p = dir.join(n);
+                std::fs::write(&p, b"x").unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        let contents: Vec<(String, Vec<u8>)> = paths
+            .iter()
+            .map(|p| (fmt::FILE.to_string(), p.clone().into_bytes()))
+            .collect();
+        restore(&ctx, &contents).unwrap();
+        assert_eq!(ctx.get_files().unwrap(), paths, "写回后文件列表对不上");
+        autoreleasepool(|_| {
+            let items = NSPasteboard::generalPasteboard().pasteboardItems().unwrap();
+            assert_eq!(items.count(), 2, "两个文件该是两个 pasteboard item");
+            for i in 0..items.count() {
+                let types = items.objectAtIndex(i).types();
+                assert_eq!(types.count(), 1, "文件 item 只该有 file-url 一份表示");
+                assert_eq!(types.objectAtIndex(0).to_string(), fmt::FILE);
+            }
+        });
+        if !backup.is_empty() {
+            let _ = restore(&ctx, &backup);
+        }
+    }
+
+    /// 桥接文本判定：内容等于文件名才丢，正文只是「提到了文件名」的不能丢。
+    /// 这是「复制 jpeg 粘出文件名」与「复制路径粘不出东西」两个 bug 的分界线。
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_is_bridged_name() {
+        let f = |s: &str| (super::fmt::FILE.to_string(), s.as_bytes().to_vec());
+        let t = |s: &str| (super::fmt::TEXT.to_string(), s.as_bytes().to_vec());
+        let utf16 = |s: &str| {
+            let mut b = vec![0xFF, 0xFE];
+            for u in s.encode_utf16() {
+                b.extend_from_slice(&u.to_le_bytes());
+            }
+            ("public.utf16-external-plain-text".to_string(), b)
+        };
+        let c = vec![t("1.jpeg"), utf16("1.jpeg"), f("/Users/x/Desktop/1.jpeg")];
+        assert!(super::is_bridged_name(&c, super::fmt::TEXT, b"1.jpeg"));
+        assert!(super::is_bridged_name(
+            &c,
+            "public.utf16-external-plain-text",
+            &utf16("1.jpeg").1
+        ));
+        // 正文是完整路径 / 别的内容：用户真要粘的东西，不能丢
+        assert!(!super::is_bridged_name(
+            &c,
+            super::fmt::TEXT,
+            b"/Users/x/Desktop/1.jpeg"
+        ));
+        assert!(!super::is_bridged_name(&c, super::fmt::TEXT, b"see 1.jpeg"));
+        // 非文本表示一律不动
+        assert!(!super::is_bridged_name(&c, super::fmt::FILE, b"1.jpeg"));
+        // file:// URL 形式也要认出文件名
+        let c2 = vec![t("1.jpeg"), f("file:///Users/x/Desktop/1.jpeg")];
+        assert!(super::is_bridged_name(&c2, super::fmt::TEXT, b"1.jpeg"));
+    }
+
     /// 密码页判定：已知前缀命中（含带 NUL 的注册格式写法），普通网页不命中。
     #[test]
     fn test_is_password_page() {
-        assert!(super::is_password_page("edge://settings/autofill/passwords/details?domain=qq.com"));
+        assert!(super::is_password_page(
+            "edge://settings/autofill/passwords/details?domain=qq.com"
+        ));
         assert!(super::is_password_page("edge://wallet/passwords\0"));
-        assert!(super::is_password_page("chrome://password-manager/passwords"));
+        assert!(super::is_password_page(
+            "chrome://password-manager/passwords"
+        ));
         assert!(!super::is_password_page("https://qq.com"));
         assert!(!super::is_password_page("edge://settings/autofill"));
         assert!(!super::is_password_page(""));
+    }
+
+    /// 排查用：只读一次剪贴板状态。changeCount + 格式 + item 数。
+    /// cargo test test_pb_state -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn test_pb_state() {
+        use objc2_app_kit::NSPasteboard;
+        let pb = NSPasteboard::generalPasteboard();
+        let items = pb.pasteboardItems();
+        println!(
+            "changeCount={} types={:?} items={:?}",
+            pb.changeCount(),
+            pb.types()
+                .map(|t| t.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+            items.map(|i| i.count())
+        );
     }
 
     /// 排查用：把库里某条历史写回真实剪贴板，然后打印 pasteboard 的 item 结构。

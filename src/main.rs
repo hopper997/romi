@@ -1,6 +1,9 @@
 // release 下按 GUI 子系统链接，双击不再带出终端黑窗。
 // debug 保留控制台子系统：排查用的 eprintln 才有地方去。
-#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod app;
 mod autostart;

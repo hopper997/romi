@@ -65,7 +65,32 @@ pub(super) fn footer(t: Theme) -> impl IntoElement {
         .px_3()
         .border_t_1()
         .border_color(t.rule)
-        .child(group(key("⏎", true).into_any_element(), crate::i18n::s().copy))
-        .child(group(key(if cfg!(target_os = "macos") { "⌘P" } else { "Ctrl P" }, false).into_any_element(), crate::i18n::s().pin))
-        .child(group(key(if cfg!(target_os = "macos") { "⌘⌫" } else { "Ctrl Del" }, false).into_any_element(), crate::i18n::s().delete))
+        .child(group(
+            key("⏎", true).into_any_element(),
+            crate::i18n::s().copy,
+        ))
+        .child(group(
+            key(
+                if cfg!(target_os = "macos") {
+                    "⌘P"
+                } else {
+                    "Ctrl P"
+                },
+                false,
+            )
+            .into_any_element(),
+            crate::i18n::s().pin,
+        ))
+        .child(group(
+            key(
+                if cfg!(target_os = "macos") {
+                    "⌘⌫"
+                } else {
+                    "Ctrl Del"
+                },
+                false,
+            )
+            .into_any_element(),
+            crate::i18n::s().delete,
+        ))
 }

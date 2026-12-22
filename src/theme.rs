@@ -69,6 +69,9 @@ pub struct Theme {
     pub ink: Hsla,
     /// 强调：选中轨、置顶点、主操作键帽
     pub accent: Hsla,
+    /// 置顶行底色。暖琥珀淡底，和中性抬升面 selected 拉开色相差；
+    /// 悬停时也不让位给 selected，置顶身份要一直在
+    pub pinned: Hsla,
 }
 
 fn rgb(hex: u32) -> Hsla {
@@ -84,15 +87,15 @@ fn rgb(hex: u32) -> Hsla {
 /// 亮色：暖白纸面，墨黑文字，焦琥珀强调
 /// paper oklch(97.2% .006 75) · ink oklch(21.5% .012 75) · accent oklch(53.5% .155 72)
 /// 对比度：正文 16.1:1 · 次要 6.2:1 · 强调 4.9:1
-const LIGHT: [u32; 7] = [
-    0xF8F5F1, 0xFEFCF9, 0xE6E1DA, 0xDDD8D3, 0x605B55, 0x1D1913, 0xA25900,
+const LIGHT: [u32; 8] = [
+    0xF8F5F1, 0xFEFCF9, 0xE6E1DA, 0xDDD8D3, 0x605B55, 0x1D1913, 0xA25900, 0xF5E9D6,
 ];
 
 /// 暗色：暖炭纸面（不是纯黑），同一色相，只动明度和彩度
 /// paper oklch(18.5% .007 75) · ink oklch(94.5% .006 75) · accent oklch(78% .135 78)
 /// 对比度：正文 15.8:1 · 次要 6.5:1 · 强调 9.2:1
-const DARK: [u32; 7] = [
-    0x15120F, 0x1E1B18, 0x2E2A25, 0x383530, 0x9D9790, 0xEFECE8, 0xE6AC45,
+const DARK: [u32; 8] = [
+    0x15120F, 0x1E1B18, 0x2E2A25, 0x383530, 0x9D9790, 0xEFECE8, 0xE6AC45, 0x2A2117,
 ];
 
 impl Theme {
@@ -138,7 +141,7 @@ pub fn apply_component(mode: Mode, cx: &mut gpui_kit::App) {
 }
 
 pub fn of(mode: Mode) -> Theme {
-    let [paper, field, selected, rule, muted, ink, accent] = match mode {
+    let [paper, field, selected, rule, muted, ink, accent, pinned] = match mode {
         Mode::Light => LIGHT,
         Mode::Dark => DARK,
     };
@@ -150,6 +153,7 @@ pub fn of(mode: Mode) -> Theme {
         muted: rgb(muted),
         ink: rgb(ink),
         accent: rgb(accent),
+        pinned: rgb(pinned),
     }
 }
 

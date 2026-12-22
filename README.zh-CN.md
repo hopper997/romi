@@ -45,10 +45,16 @@ Romi 把复制过的东西留在本地，`⌘⇧C` 在鼠标位置唤起列表�
 
 ## 安装
 
-CI 产物在 [Actions](../../actions) 页：推 `v*` tag 或手动触发 `build` workflow，
-跑完在对应 run 的 Artifacts 里取 `romi-macos-arm64` / `romi-windows-x64`。
+下载 **[Releases](https://github.com/hopper997/romi/releases/latest)** 里对应平台的包：
 
-> 尚未配置 Releases，仓库也还没设 remote。配好后把上面这行换成 Releases 链接。
+| 平台 | 文件 |
+|---|---|
+| macOS（Apple Silicon） | `Romi-vX.Y.Z-macOS-arm64.zip` |
+| Windows x64 | `romi-vX.Y.Z-windows-x64.exe` |
+
+推 `v*` tag 时 CI 自动建 Release 并附上这两个包。想取某次构建的中间产物，
+去 [Actions](https://github.com/hopper997/romi/actions) 对应 run 的 Artifacts
+（`romi-macos-arm64` / `romi-windows-x64`）。
 
 ### macOS：首次打开要手动放行
 
@@ -63,6 +69,17 @@ CI 出的 `.app` 只有 **ad-hoc 签名，没有公证（notarization）**，Gat
    ```
 
 **macOS 15 起「右键 → 打开」已经不能再绕过 Gatekeeper**，只能走上面两条路。
+
+### macOS：粘贴文件需要文件夹权限
+
+Romi 取用文件条目时需要对应文件夹的访问权限，**否则粘出来是空的**。
+桌面 / 文稿 / 下载 / 外置卷 / 网络卷首次取用会弹系统授权框，点「允许」即可。
+
+剪贴板历史里什么路径都可能有，逐个授权覆盖不全，**建议直接给完全磁盘访问权限**：
+
+1. **系统设置 → 隐私与安全性 → 完全磁盘访问权限**
+2. 点 **`+`** 选中 `Romi.app`，把开关打开
+3. **退出 Romi 再重新打开** —— 授权对已经在跑的进程不生效
 
 ### Windows：SmartScreen 提示
 

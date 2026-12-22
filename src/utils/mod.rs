@@ -5,12 +5,10 @@ mod instance;
 mod list;
 mod logger;
 mod paths;
-mod result;
 mod time;
 
 pub use instance::single_instance;
 pub use list::keep_place;
 pub use logger::init as init_logger;
 pub use paths::{data_dir, log_dir};
-pub use result::checked;
 pub use time::{init_local_offset, now_secs};

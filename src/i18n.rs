@@ -99,11 +99,19 @@ static LANG: AtomicU8 = AtomicU8::new(0); // 0 = Zh, 1 = En
 
 /// 当前语言的全部文案。渲染时现取，切语言后 notify 即生效。
 pub fn s() -> &'static Strings {
-    if LANG.load(Ordering::Relaxed) == 1 { &EN } else { &ZH }
+    if LANG.load(Ordering::Relaxed) == 1 {
+        &EN
+    } else {
+        &ZH
+    }
 }
 
 pub fn current() -> Lang {
-    if LANG.load(Ordering::Relaxed) == 1 { Lang::En } else { Lang::Zh }
+    if LANG.load(Ordering::Relaxed) == 1 {
+        Lang::En
+    } else {
+        Lang::Zh
+    }
 }
 
 pub fn set(lang: Lang) {
@@ -112,7 +120,11 @@ pub fn set(lang: Lang) {
 
 /// 系统语言标签 → 界面语言：zh 开头（zh-CN / zh-TW / zh-Hans…）都算中文，其余英文。
 pub fn from_tag(tag: &str) -> Lang {
-    if tag.to_ascii_lowercase().starts_with("zh") { Lang::Zh } else { Lang::En }
+    if tag.to_ascii_lowercase().starts_with("zh") {
+        Lang::Zh
+    } else {
+        Lang::En
+    }
 }
 
 /// 启动时定语言：用户选过（settings.lang）就用用户的，否则跟随系统。

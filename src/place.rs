@@ -99,9 +99,9 @@ pub fn mouse() -> Option<Point<Pixels>> {
 #[cfg(target_os = "windows")]
 fn physical_screens() -> Vec<(Bounds<Pixels>, f32)> {
     use windows::Win32::Foundation::{LPARAM, RECT};
-    use windows::core::BOOL; // 0.61 起 BOOL 在 core 不在 Foundation
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::core::BOOL; // 0.61 起 BOOL 在 core 不在 Foundation
 
     unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         unsafe {

@@ -68,8 +68,15 @@ mod tests {
         };
         assert!(super::is_delete_keystroke(&k(primary)));
         // Windows 的 Ctrl+Delete 也认；mac 的 ⌘Delete 不认（没这个习惯）
-        let del = Keystroke { modifiers: primary, key: "delete".into(), key_char: None };
-        assert_eq!(super::is_delete_keystroke(&del), cfg!(not(target_os = "macos")));
+        let del = Keystroke {
+            modifiers: primary,
+            key: "delete".into(),
+            key_char: None,
+        };
+        assert_eq!(
+            super::is_delete_keystroke(&del),
+            cfg!(not(target_os = "macos"))
+        );
         // 裸 ⌫ 和 ⌥⌫ 留给输入框
         assert!(!super::is_delete_keystroke(&k(Modifiers::default())));
         assert!(!super::is_delete_keystroke(&k(Modifiers {

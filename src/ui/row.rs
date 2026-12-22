@@ -28,8 +28,15 @@ impl Popup {
         };
         let is_selected = ix == self.selected;
 
-        // 两态：鼠标指到的那条抬升，其余纸面。强调只出现在左轨。
-        let surface = if is_selected { t.selected } else { t.paper };
+        // 三态：悬停优先，指到置顶行也回统一 selected 灰；
+        // 未悬停时置顶行用暖底。选中仍由左轨 + 加粗表达。
+        let surface = if is_selected {
+            t.selected
+        } else if pinned {
+            t.pinned
+        } else {
+            t.paper
+        };
 
         // 图片行给一块大预览（Maccy 那样），但高度写死：
         // 所有图片占一样大的地方，长图不会把列表撑开。
@@ -49,22 +56,24 @@ impl Popup {
             - if pinned { 12. } else { 0. };
         let cut = !big
             && !title.is_empty()
-            && f32::from(super::text_w(&title, theme::TEXT_ROW, is_selected, window, cx)) > avail;
+            && f32::from(super::text_w(
+                &title,
+                theme::TEXT_ROW,
+                is_selected,
+                window,
+                cx,
+            )) > avail;
         let weak = cx.entity().downgrade();
         let tip_title = title.clone();
 
         let leading = match thumb {
-            Some(bytes) => img(ImageSource::Image(Arc::new(Image {
-                format: ImageFormat::Png,
-                bytes,
-                id: id as u64,
-            })))
-            .w(px(theme::IMG_MAX_W))
-            .h(px(theme::IMG_ROW_H - 2. * theme::IMG_PAD))
-            .object_fit(ObjectFit::Contain)
-            .rounded(px(4.))
-            .flex_none()
-            .into_any_element(),
+            Some(data) => img(ImageSource::Render(data))
+                .w(px(theme::IMG_MAX_W))
+                .h(px(theme::IMG_ROW_H - 2. * theme::IMG_PAD))
+                .object_fit(ObjectFit::Contain)
+                .rounded(px(4.))
+                .flex_none()
+                .into_any_element(),
             None => {
                 let path = match kind.as_str() {
                     "Files" => theme::I_FILE,
@@ -164,14 +173,25 @@ impl Popup {
                     )
                     .when(pinned, |d| {
                         d.child(theme::icon(theme::I_PIN, 12., t.accent))
-                    })
+                    }),
             )
             .into_any_element()
     }
 
-    fn thumb(&self, id: i64) -> Option<Vec<u8>> {
-        crate::formats::PNG_FORMATS
-            .iter()
-            .find_map(|f| self.db.content(id, f).ok().flatten())
+    /// 缩略图只在首次画到这一行时读一次 BLOB + 解码，之后命中缓存。
+    /// 同一条 id 的内容不会变（去重只刷时间），所以不用失效。
+    fn thumb(&mut self, id: i64) -> Option<Arc<RenderImage>> {
+        if !self.thumbs.contains_key(&id) {
+            let png = crate::formats::PNG_FORMATS
+                .iter()
+                .find_map(|f| self.db.content(id, f).ok().flatten());
+            let small = png.and_then(|b| super::thumbnail(&b)).map(Arc::new);
+            match &small {
+                Some(t) => log::debug!("缩略图 id={id} 降到 {:?}", t.size(0)),
+                None => log::warn!("缩略图解不开 id={id}，退回类型图标"),
+            }
+            self.thumbs.insert(id, small);
+        }
+        self.thumbs.get(&id).cloned().flatten()
     }
 }

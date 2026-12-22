@@ -7,7 +7,7 @@ use crate::store::{self, History};
 use crate::tray;
 use crate::utils::now_secs;
 use crate::window::{Open, PanelOpen};
-use clipboard_rs::ClipboardContext;
+use clipboard_rs::{Clipboard, ClipboardContext};
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -79,6 +79,14 @@ pub async fn run(cx: &mut AsyncApp, rx: Receiver<()>, clip: ClipboardContext, db
         }
         if changed {
             let contents = clipboard::capture(&clip);
+            if contents.is_empty() {
+                // 剪贴板被清空了。我们自己写回后绝不该出现这个 —— 记下来才查得到是谁清的。
+                // 只记格式名，没有内容可记。
+                log::warn!(
+                    "剪贴板变化但读到空，当前格式 {:?}",
+                    clip.available_formats().unwrap_or_default()
+                );
+            }
             let ours = restored.lock().unwrap().take();
             if !contents.is_empty() && !from_history(&db, ours, &contents) {
                 match history.capture(&db, contents, now_secs()) {
@@ -144,16 +152,15 @@ pub async fn run(cx: &mut AsyncApp, rx: Receiver<()>, clip: ClipboardContext, db
                     }
                     None
                 } else {
-                    let opened =
-                        crate::window::show_panel(
-                            cx,
-                            None,
-                            &db_path,
-                            cmd_tx.clone(),
-                            rect,
-                            restored.clone(),
-                        )
-                        .await;
+                    let opened = crate::window::show_panel(
+                        cx,
+                        None,
+                        &db_path,
+                        cmd_tx.clone(),
+                        rect,
+                        restored.clone(),
+                    )
+                    .await;
                     log::info!("面板已开 opened={}", opened.is_some());
                     opened
                 };
@@ -215,14 +222,20 @@ fn from_history(db: &Db, ours: Option<i64>, contents: &[(String, Vec<u8>)]) -> b
 mod tests {
     use super::*;
     // gpui_kit::* 会带进它自己的 #[test] 属性宏，这里要用标准的那个
-    use ::core::prelude::v1::test;
     use crate::store::History;
+    use ::core::prelude::v1::test;
     use std::path::Path;
 
     fn file_entry() -> Vec<(String, Vec<u8>)> {
         vec![
-            ("public.utf8-plain-text".into(), "合同.pdf".as_bytes().to_vec()),
-            ("public.file-url".into(), b"/tmp/\xe5\x90\x88\xe5\x90\x8c.pdf".to_vec()),
+            (
+                "public.utf8-plain-text".into(),
+                "合同.pdf".as_bytes().to_vec(),
+            ),
+            (
+                "public.file-url".into(),
+                b"/tmp/\xe5\x90\x88\xe5\x90\x8c.pdf".to_vec(),
+            ),
         ]
     }
 
@@ -243,12 +256,18 @@ mod tests {
         assert!(from_history(&db, Some(id), &jitter));
         // 换成另一个文件：必须入库，不能被当成自己写回
         let other = vec![
-            ("public.utf8-plain-text".into(), "别的.pdf".as_bytes().to_vec()),
+            (
+                "public.utf8-plain-text".into(),
+                "别的.pdf".as_bytes().to_vec(),
+            ),
             ("public.file-url".into(), b"/tmp/other.pdf".to_vec()),
         ];
         assert!(!from_history(&db, Some(id), &other));
         // 纯文本文件名与文件条目 kind 不同，永远不算同一条
-        let plain = vec![("public.utf8-plain-text".into(), "合同.pdf".as_bytes().to_vec())];
+        let plain = vec![(
+            "public.utf8-plain-text".into(),
+            "合同.pdf".as_bytes().to_vec(),
+        )];
         assert!(!from_history(&db, Some(id), &plain));
     }
 
@@ -266,9 +285,17 @@ mod tests {
         let f = dir.join("样本.pdf");
         std::fs::write(&f, b"%PDF-1.4").unwrap();
         let contents = vec![
-            ("public.utf8-plain-text".into(), "样本.pdf".as_bytes().to_vec()),
             (
-                if cfg!(target_os = "macos") { "public.file-url" } else { "CF_HDROP" }.into(),
+                "public.utf8-plain-text".into(),
+                "样本.pdf".as_bytes().to_vec(),
+            ),
+            (
+                if cfg!(target_os = "macos") {
+                    "public.file-url"
+                } else {
+                    "CF_HDROP"
+                }
+                .into(),
                 f.to_string_lossy().as_bytes().to_vec(),
             ),
         ];
@@ -277,9 +304,15 @@ mod tests {
 
         clipboard::restore(&ctx, &db.contents(id).unwrap()).unwrap();
         let got = clipboard::capture(&ctx);
-        assert!(from_history(&db, Some(id), &got), "写回后读回来没认出是自己");
+        assert!(
+            from_history(&db, Some(id), &got),
+            "写回后读回来没认出是自己"
+        );
         // 跳过入库 → 时间与次数都不动，列表顺序也就不会变
-        assert_eq!(h.items.iter().find(|i| i.id == id).unwrap().last_copied_at, before);
+        assert_eq!(
+            h.items.iter().find(|i| i.id == id).unwrap().last_copied_at,
+            before
+        );
 
         if !backup.is_empty() {
             let _ = clipboard::restore(&ctx, &backup);

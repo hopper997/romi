@@ -55,7 +55,6 @@ src/
 │   ├── paths.rs      data_dir / log_dir
 │   ├── time.rs       now_secs / 本地时区偏移（init_local_offset）
 │   ├── list.rs       keep_place：列表重排后选中落在哪
-│   ├── result.rs     checked()：失败记一条 error，Result 原样交回
 │   └── logger.rs     log 门面的落盘实现：一天一文件 / 留 7 天
 ├── autostart.rs      开机自启：mac SMAppService 登录项 / Windows HKCU Run 键
 ├── formats.rs        平台格式名与分类名单（TEXT/IMAGE/PNG/FILE_FORMATS）
@@ -262,7 +261,9 @@ features 用默认的（只开 `SMAppService` 会缺 `objc2`/`objc2-foundation`�
 - 只留最近 7 天（含今天）：启动时 + 每次跨日切文件时清一次。
   **按文件名里的日期判断，不看 mtime**（拷贝/备份会改 mtime，据此删会误伤），
   文件名对不上 `romi-YYYY-MM-DD.log` 的一律不动。
-- 默认 `Info`；`ROMI_DEBUG=1` 提到 `Debug`（此时库内部的 debug 也会进来，噪音换排查力）。
+- 默认 `Info`；`ROMI_DEBUG=1` 提到 `Debug`（此时库内部的 debug 也会进来，噪音换排查力），
+  `ROMI_DEBUG=0` 显式关掉。**判定不能写成 `var_os().is_some()`** —— 那样 `=0` 也算开，
+  「开日志 / 关日志」的对照实验就做不成（2026-12-22 查间歇性 bug 时要用）。
 - **写不了日志也要让程序跑起来**：建目录/装 logger 失败只 eprintln，不 panic。
 - **隐私红线：只记 id / kind / 格式名 / 字节数 / 条数。** 剪贴板正文、`items.title`
   （它就是内容前 200 字）、搜索词一律不进日志。隐私过滤命中只记「命中标记 + 格式名」。
@@ -282,10 +283,13 @@ features 用默认的（只开 `SMAppService` 会缺 `objc2`/`objc2-foundation`�
   多实例同时 append 可能交错整行（单次 write < 4KB 基本原子），不做文件锁。
 - **失败在操作的唯一出口记，不在调用点补。** 调用点大量是 `let _ = db.xxx()` /
   `if x.is_ok()`，错误被直接丢掉，用户看到「点了没反应」而日志一个字都没有。
-  `db.rs` 每个公开方法过一遍 `utils::checked(what, r)`（实现拆成 `xxx_inner`），
+  `db.rs` 每个公开方法末尾挂一个 `.inspect_err(|e| log::error!("…失败: {e}"))`，
   一处覆盖全部调用者 —— 比在十几个调用点各补一遍省事，也不会漏。
-  **「查不到」不算错误**：`setting()` 的 `QueryReturnedNoRows` 是首次启动的正常路径，
-  `content()` / `find_by_hash()` 本来就把它映射成 `None`，这些不记。
+  体内有多个 `?` 的（`insert` / `list` / `contents` / `trim`）实现拆成 `xxx_inner`，
+  公开方法只负责挂日志，否则中途 `?` 提前 return 就漏记了。
+  **「查不到」不算错误**：先 `.optional()`（rusqlite `OptionalExtension`）把
+  `QueryReturnedNoRows` 变成 `Ok(None)`，再 `inspect_err` ——
+  顺序反了会把 hash miss / 首次启动这些正常路径记成 error。
   `ui/popup.rs` 里 `db.contents(id)` 失败后静默 return 那条同理，已由 db 层覆盖。
 - 埋点位置：启动/热键/托盘成败、捕获→入库/去重/淘汰、写回结果、隐私过滤命中、
   复制/删除/置顶/清空、上限与主题变更、自启开关成败、面板切页、窗口落点。
@@ -341,12 +345,50 @@ UI 只调这些方法再刷界面，不自己拼 `set_setting` + `trim` + `list`
   `capture` 是「先探 Text 再探 Files」，入库顺序把文本排到了第一，`restore` 在 mac 把 file-url
   提到 `items[0]`（Windows 不能动，那边图片必须占第一）。`test_files_survive_restore` 断言 `types[0]`。
   **但这不是「粘出来只有文件名」的原因** —— 实测见下条，别再往这个方向查。
+- **文件条目不能显式写回纯文本表示（2026-12-22 实测，这才是「粘出来只有文件名」的另一个真凶）**：
+  Finder ⌘C 只写 `public.file-url` 一个 type，`public.utf8-plain-text` /
+  `public.utf16-external-plain-text` 是**别人读的时候系统现桥接**出来的。
+  `capture` 走扁平 `available_formats()`，会把这些派生表示当真数据一起存；
+  `restore` 再显式塞回去，粘贴方一看「有现成文本」就直接取文件名，不去要文件了。
+  复现：复制 jpeg → 粘出来是图片；从历史取一条文案，再从历史取那个 jpeg → 粘出来是
+  「俺不中了.jpeg」几个字。探针实测：原生 NSURL 写入 `types() = [public.file-url]`，
+  romi 写回是三个 type。所以 `BRIDGED_TEXT` 在 capture / restore 两端都滤掉
+  （mac only；Windows 的 CF_UNICODETEXT 是真数据，不能滤）。
+  `test_files_survive_restore` 断言 `types.len() == 1`。
+  **判据是 `is_bridged_name`：内容 trim 后恰好等于某个 file-url 的 basename 才丢，不能一刀切。**
+  从编辑器复制一段路径时剪贴板同时有 file-url 和文本正文，那种文本是用户真要粘的东西；
+  一刀切滤掉后飞书里「粘不出任何东西」（2026-12-22 实测踩过）。
+  capture 里的过滤要放在**枚举循环之后** —— utf16 是那一步才进来的。
+  2026-12-22 飞书聊天框实测通过：Finder 复制 jpeg → 取文案 → 再取 jpeg → 粘出来是图片。
+  **但这个症状是间歇的，同一天也出现过「粘不出任何东西」和「时好时坏」，那部分没定位到。**
+  已排除：写回失败（日志里 `写回失败` / `没有可写的表示` 一条都没有）、
+  写回后再 capture 会读坏 pasteboard（实测不会）、第三方剪贴板工具（没装）。
+  抓到的异常是**写回后十几秒剪贴板整个变空**（`available_formats()` 一个格式都没有），
+  且**期间 changeCount 不变、监听没报、`读到空` 的 WARN 一条都没有** ——
+  所以不是别的程序 `clearContents()` 清空的（那会跳 changeCount）。
+  已排除「写回的数据本身不耐久」：同一份内容从测试进程写回，
+  连续采样 60 秒格式数恒定、changeCount 不动；再加上「写回后 capture 一次 + 析构
+  ClipboardContext」（复刻弹窗关闭）同样 60 秒纹丝不动。autorelease pool / 上下文生命周期都不是。
+  **剩下的唯一差异是 gpui 的 `window.remove_window()`**（写回紧接着就调，
+  日志里每次伴随 `dispatching input for window: window not found`）。
+  下一步试：把 `restore` 挪到窗口关掉之后、由主循环延迟一拍执行，看还空不空。
+  `sharingd` 在跑，通用剪贴板是另一个未证实的外部干扰源。
+  为此留了两条常驻日志：`app.rs` 捕获到空记 WARN（这条路径以前静默 return，查无可查）、
+  `restore` 成功后记剪贴板**实际**格式名（不是我们打算写的那几份）。再碰到先看这两行。
+- **Finder ⌘C 图片文件时附带的不是图标，是真正的图片内容**（2026-12-22 实测）：
+  复制 `俺不中了.jpeg` 后剪贴板里有 `JPEG picture 39065`（≈ 文件本身 38943 字节）、
+  `PNGf 70406`、`TIFF picture 4198008`、`icns`、`AVIF`、`8BPS` 等十几份。
+  复制 PDF 时同样有 TIFF/PNG，但那是**首页渲染预览**（4MB TIFF 与 2MB PDF 毫无关系）。
+  现在 `capture`/`restore` 对文件条目一律丢掉 IMAGE_FORMATS，所以写回后这些都没有 ——
+  粘贴方要图只能自己去读 file-url。**这是「第一步 Finder 复制能粘出图、从历史取就不行」
+  最可能的机制，但没验证，别当结论。** 要改就按「文件本身是不是图片」分开处理：
+  图片文件保留图片表示，PDF 之类继续丢。别一刀切放开，那会把 PDF 粘成预览图。
 - **「粘出来只有文件名」实测过的等价性（飞书 = Chromium 131 内核）**：
   真实路径 percent-encoded URL 与 Finder 的 `file:///.file/id=6571367.5774199` 形式、
   带不带 `public.utf16-external-plain-text`、带不带文件图标，**粘出来全是文件，没有差别**。
   `readObjects(NSURL)` / `NSFilenamesPboardType` 桥接 / AppleScript `clipboard info` /
   `the clipboard as «class furl»` 四条读法也都等价。utf16 是系统自动桥接的，item 里没有也会出现。
-  真正的原因是**列表在点击那一刻重排了，用户按老位置点到了另一条**。
+  另一个原因是**列表在点击那一刻重排了，用户按老位置点到了另一条**（见上一条才是内容层面的真凶）。
   2026-12-11 用日志实测确认：`17:36:53 复制 id=33 下标=3` → 入库 touch → 重排 →
   `17:37:00 复制 id=86 下标=3`。同一个「第 3 行」两次取到不同条目，
   想复制的那条一次都没取到。见下「从历史写回不算一次新复制」。
@@ -375,6 +417,45 @@ UI 只调这些方法再刷界面，不自己拼 `set_setting` + `trim` + `list`
   再按 `DisplayId` 匹配 gpui 的屏只取内缩量。`place::screens()` 就是这么做的。
 - mac 全局鼠标用 `CGEvent::new(src).location()`（Quartz 坐标，左上原点、逻辑点，和 gpui 一致）。
   **别用 `NSEvent::mouseLocation()`**，它是左下原点，要翻转，容易错。
+
+## 文件访问权限：双击启动粘不出文件（2026-12-22 实测定案）
+
+**同一个 jpeg，放 `~/Desktop` 粘不出东西，放 `/Users/Shared` 就正常。** 这是判据。
+
+macOS 只在**写入方自己有权访问那个文件**时，才给 pasteboard 附沙箱扩展授权令牌。
+双击 / 开机自启（LaunchServices）起来的 Romi 是独立 TCC 身份，没有桌面/文稿/下载文件夹的权限；
+`cargo run` 或直接执行 bundle 内二进制则**继承终端的权限**，所以「终端好、双击坏」。
+日志里 `sandbox_extension_consume failed: 1 (Operation not permitted)` 就是令牌消费失败。
+**自验一定要用 `open Romi.app`（或双击），别用直接执行二进制** —— 后者会把这个问题整个掩盖掉。
+
+两处缺一不可：
+1. `packaging/Info.plist` 的 `NSDesktopFolderUsageDescription` / `NSDocumentsFolderUsageDescription`
+   / `NSDownloadsFolderUsageDescription` / `NSRemovableVolumesUsageDescription`
+   / `NSNetworkVolumesUsageDescription`。**没有这些 key，系统授权框根本弹不出来。**
+2. 权限本身：`restore_mac()` 在 `clearContents` **之前**对每个路径 `File::open` 一次。
+   **TCC 没有查询权限的 API，唯一触发方式是真去访问一次** —— 从没问过就弹系统授权框，
+   已允许无感通过，已拒绝不会再弹（只记 warn 指向系统设置）。
+   `File::open` 只拿句柄不读内容，大文件也不费；放在清剪贴板之前，免得答框期间剪贴板是空的。
+   2026-12-22 实测通过：桌面 PDF → 取文案 → 再取 PDF → 弹授权框 → 允许 → 粘出 PDF。
+   **天花板**：只有桌面/文稿/下载/外置卷/网络卷这五类会弹框，别的路径 TCC 不管或另有规则；
+   而且**授权对已运行进程不生效**，系统会要求重启 app。要覆盖全部路径仍需用户在
+   系统设置 → 隐私与安全性 →「完全磁盘访问权限」里打开 Romi。弹框只是免掉一上来就翻设置。
+   **非保护路径（`/tmp` / `~/Library/Caches` / `/Users/Shared` / 代码目录）不需要任何授权**，
+   2026-12-22 实测 `/tmp` 下的文件复制粘贴正常。用户-facing 的原因与操作步骤写在
+   README.md / README.zh-CN.md 的「macOS：粘贴文件需要文件夹权限」一节，改权限逻辑要同步那两处。
+
+写回本身也有个坑：`clipboard-rs` 的 `Other("public.file-url", bytes)` 走 `setData:forType:`，
+**只塞裸字节、不附令牌**，即使有权限粘贴方也打不开。所以 mac 的文件写回走自己的
+`restore_mac()` → `writeObjects:[NSURL]`，由 AppKit 附令牌，和 Finder ⌘C 同一条路。
+一个文件一个 pasteboard item，多文件天然就对。
+
+排查这类问题的手段（都实测有效）：
+- `cargo test test_pb_state -- --ignored --nocapture` 读 changeCount + 格式 + item 数。
+  **changeCount 不变而格式变空 = 没人清空，是权限/可见性问题**，别再往「谁清了剪贴板」查。
+- `log show --predicate 'process == "pboard"' --info --debug` 能看到哪个 pid 在动剪贴板。
+  Romi  coalition 里的 `SafariPlatformSupport.Helper` 会反复 `pboard.create`，是噪音不是元凶。
+- 写回后十几秒才变空，且**粘贴失败时才空、成功时不空** —— 变空是结果不是原因。
+- `cargo test test_multi_file_items -- --ignored` 断言每个文件一个 item、item 里只有 file-url。
 
 ## 图标生成坑（改 packaging/mkicon.swift 前必读）
 

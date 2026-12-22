@@ -135,6 +135,7 @@ impl Panel {
                 log::info!("面板复制 id={id} 表示={} 结果={ok:?}", contents.len());
                 if ok.is_ok() {
                     *self.restored.lock().unwrap() = Some(id);
+                    let _ = self.history.promote(&self.db, id, crate::utils::now_secs());
                     window.remove_window();
                 }
             }
@@ -174,7 +175,11 @@ impl Panel {
     /// ponytail: 原生托盘菜单的文案建菜单时定死，切语言后下次启动才更新 ——
     /// 菜单现在两平台都不弹（左右键都是面板），不值得为它加重建逻辑。
     fn set_lang(&mut self, lang: crate::i18n::Lang, cx: &mut Context<Self>) {
-        let v = if lang == crate::i18n::Lang::En { "en" } else { "zh" };
+        let v = if lang == crate::i18n::Lang::En {
+            "en"
+        } else {
+            "zh"
+        };
         let _ = self.db.set_setting("lang", v);
         crate::i18n::set(lang);
         log::info!("界面语言改为 {v}");
@@ -287,7 +292,12 @@ impl Panel {
                     .flex()
                     .p(px(3.))
                     .child(label(self, Tab::Recent, crate::i18n::s().tab_recent, cx))
-                    .child(label(self, Tab::Settings, crate::i18n::s().tab_settings, cx)),
+                    .child(label(
+                        self,
+                        Tab::Settings,
+                        crate::i18n::s().tab_settings,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -358,7 +368,11 @@ impl Panel {
                     .mt_2()
                     .text_size(px(theme::TEXT_META))
                     .text_color(t.muted)
-                    .child(crate::i18n::s().recent_count.replace("{}", &total.to_string())),
+                    .child(
+                        crate::i18n::s()
+                            .recent_count
+                            .replace("{}", &total.to_string()),
+                    ),
             )
             .child(
                 div()
@@ -374,7 +388,12 @@ impl Panel {
                     .cursor_pointer()
                     .hover(|d| d.bg(t.selected))
                     .child(theme::icon(theme::I_TRASH, 15., t.accent))
-                    .child(div().flex_1().text_color(t.accent).child(crate::i18n::s().clear))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(t.accent)
+                            .child(crate::i18n::s().clear),
+                    )
                     .child(
                         div()
                             .text_size(px(theme::TEXT_META))
@@ -404,7 +423,10 @@ impl Panel {
             "Image" => theme::I_IMAGE,
             _ => theme::I_TEXT,
         };
-        let title = it.title.clone().unwrap_or_else(|| crate::i18n::s().image.into());
+        let title = it
+            .title
+            .clone()
+            .unwrap_or_else(|| crate::i18n::s().image.into());
         // 标题被省略号截断了才挂悬停提示。可用宽度 = 行宽 - 左轨 - 类型图标 - 各段 gap - 置顶图标。
         // ponytail: 按布局常量硬算，行内结构变了要跟着改 —— gpui 没有读子项实际宽度的公开 API。
         let gaps = if it.pinned { 3. } else { 2. };
@@ -428,6 +450,8 @@ impl Panel {
             .cursor_pointer()
             .bg(if on {
                 t.selected
+            } else if it.pinned {
+                t.pinned
             } else {
                 t.surface_transparent()
             })
@@ -585,30 +609,33 @@ impl Panel {
                     .child(theme::icon(theme::I_TEXT, 15., t.muted))
                     .child(div().flex_1().child(crate::i18n::s().language))
                     .children(
-                        [(crate::i18n::Lang::Zh, "中文"), (crate::i18n::Lang::En, "English")]
-                            .map(|(lang, label)| {
-                                let on = crate::i18n::current() == lang;
-                                div()
-                                    .id(ElementId::Name(format!("lang-{lang:?}").into()))
-                                    .px_2()
-                                    .h(px(24.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(7.))
-                                    .border_1()
-                                    .cursor_pointer()
-                                    .border_color(if on { t.accent } else { t.rule })
-                                    .bg(t.field)
-                                    .text_size(px(theme::TEXT_META))
-                                    .text_color(if on { t.accent } else { t.muted })
-                                    .child(label)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.set_lang(lang, cx);
-                                        }),
-                                    )
-                            }),
+                        [
+                            (crate::i18n::Lang::Zh, "中文"),
+                            (crate::i18n::Lang::En, "English"),
+                        ]
+                        .map(|(lang, label)| {
+                            let on = crate::i18n::current() == lang;
+                            div()
+                                .id(ElementId::Name(format!("lang-{lang:?}").into()))
+                                .px_2()
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(7.))
+                                .border_1()
+                                .cursor_pointer()
+                                .border_color(if on { t.accent } else { t.rule })
+                                .bg(t.field)
+                                .text_size(px(theme::TEXT_META))
+                                .text_color(if on { t.accent } else { t.muted })
+                                .child(label)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.set_lang(lang, cx);
+                                    }),
+                                )
+                        }),
                     ),
             )
             .child(
@@ -619,7 +646,14 @@ impl Panel {
                     .gap_2()
                     .child(theme::icon(theme::I_KEYBOARD, 15., t.muted))
                     .child(div().flex_1().child(crate::i18n::s().hotkey))
-                    .child(kbd(if cfg!(target_os = "macos") { "⌘⇧C" } else { "Ctrl⇧C" }, t)),
+                    .child(kbd(
+                        if cfg!(target_os = "macos") {
+                            "⌘⇧C"
+                        } else {
+                            "Ctrl⇧C"
+                        },
+                        t,
+                    )),
             )
             .into_any_element()
     }
@@ -670,7 +704,14 @@ impl Panel {
                             .cursor_pointer()
                             .child(theme::icon(theme::I_OPEN, 15., t.muted))
                             .child(div().flex_1().child(crate::i18n::s().open_history))
-                            .child(kbd(if cfg!(target_os = "macos") { "⌘⇧C" } else { "Ctrl⇧C" }, t))
+                            .child(kbd(
+                                if cfg!(target_os = "macos") {
+                                    "⌘⇧C"
+                                } else {
+                                    "Ctrl⇧C"
+                                },
+                                t,
+                            ))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, window, _| {

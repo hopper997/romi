@@ -205,6 +205,14 @@ impl History {
             .unwrap_or(DEFAULT_LIMIT)
     }
 
+    /// 从历史取用后把它排到最前（置顶仍在上面，排序由 db.list 保证）。
+    /// 只动 last_copied_at，不碰 contents，也不加复制次数。
+    pub fn promote(&mut self, db: &Db, id: i64, now: i64) -> Result<()> {
+        db.bump(id, now)?;
+        log::info!("取用后提到最前 id={id}");
+        self.reload(db)
+    }
+
     pub fn toggle_pin(&mut self, db: &Db, id: i64) -> Result<()> {
         let pinned = self
             .items
@@ -431,6 +439,31 @@ mod tests {
 
         h.remove(&db, c).unwrap();
         assert!(h.items.is_empty());
+    }
+
+    /// 从历史取用：提到最前，但置顶仍在上面，且不算一次新复制。
+    #[test]
+    fn test_promote_moves_to_front() {
+        let db = db();
+        let mut h = History::load(&db).unwrap();
+        let a = h.capture(&db, vec![text("a")], 100).unwrap();
+        let b = h.capture(&db, vec![text("b")], 200).unwrap();
+        let c = h.capture(&db, vec![text("c")], 300).unwrap();
+        h.toggle_pin(&db, b).unwrap();
+        assert_eq!(
+            h.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![b, c, a]
+        );
+
+        h.promote(&db, a, 400).unwrap();
+        assert_eq!(
+            h.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![b, a, c]
+        );
+        assert_eq!(h.items[1].num_copies, 1, "取用不该虚增复制次数");
+        // 置顶的取用后仍在置顶区，不会掉到非置顶下面
+        h.promote(&db, b, 500).unwrap();
+        assert_eq!(h.items[0].id, b);
     }
 
     #[test]

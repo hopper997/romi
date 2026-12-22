@@ -20,7 +20,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let first = super::single_instance(&dir);
         assert!(first.is_some(), "第一次拿锁应成功");
-        assert!(super::single_instance(&dir).is_none(), "持有期间第二次应失败");
+        assert!(
+            super::single_instance(&dir).is_none(),
+            "持有期间第二次应失败"
+        );
         drop(first);
         assert!(super::single_instance(&dir).is_some(), "释放后应能再拿");
         std::fs::remove_dir_all(&dir).ok();

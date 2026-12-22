@@ -41,10 +41,13 @@ fn name_of(day: i64) -> String {
 }
 
 /// 装 logger。**写不了日志也要让程序跑起来** —— 初始化失败只 eprintln，不 panic。
-/// `ROMI_DEBUG=1` 把级别提到 Debug（此时库内部的 debug 也会进来，噪音换排查力）。
+/// `ROMI_DEBUG=1` 把级别提到 Debug（此时库内部的 debug 也会进来，噪音换排查力）；
+/// `ROMI_DEBUG=0` 显式关掉，用来做「开日志 / 关日志」的对照。
 /// 时区偏移由 main 第一行的 `utils::init_local_offset()` 取好，这里直接用。
 pub fn init(dir: PathBuf) {
-    let level = if std::env::var_os("ROMI_DEBUG").is_some() {
+    // ROMI_DEBUG=0 显式关掉。用 var_os().is_some() 判的话 =0 也算开，
+    // 「带日志跑一次 / 不带日志跑一次」的对照实验就做不成。
+    let level = if std::env::var("ROMI_DEBUG").is_ok_and(|v| v != "0" && !v.is_empty()) {
         log::LevelFilter::Debug
     } else {
         log::LevelFilter::Info
@@ -90,7 +93,9 @@ fn open(dir: &Path, day: i64) -> Option<File> {
 /// 删掉 7 天前的日志。按**文件名里的日期**判断，不看 mtime ——
 /// 拷贝/备份会改 mtime，据此删会误伤。文件名对不上一律不动。
 fn prune(dir: &Path, today: i64) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if let Some(day) = day_in_name(&name) {
@@ -114,7 +119,11 @@ fn day_in_name(name: &str) -> Option<i64> {
         return None;
     }
     let month = ::time::Month::try_from(m).ok()?;
-    Some(::time::Date::from_calendar_date(y, month, d).ok()?.to_julian_day() as i64)
+    Some(
+        ::time::Date::from_calendar_date(y, month, d)
+            .ok()?
+            .to_julian_day() as i64,
+    )
 }
 
 struct Logger(Mutex<Sink>);

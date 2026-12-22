@@ -52,10 +52,16 @@ no background service to manage, roughly 30 MB of memory while idle, and data in
 
 ## Install
 
-CI artifacts are on the [Actions](../../actions) page: push a `v*` tag or trigger the `build` workflow
-manually, then grab `romi-macos-arm64` / `romi-windows-x64` from that run's Artifacts.
+Grab the package for your platform from **[Releases](https://github.com/hopper997/romi/releases/latest)**:
 
-> Releases aren't configured yet and the repo has no remote. Swap the line above for a Releases link once it does.
+| Platform | File |
+|---|---|
+| macOS (Apple Silicon) | `Romi-vX.Y.Z-macOS-arm64.zip` |
+| Windows x64 | `romi-vX.Y.Z-windows-x64.exe` |
+
+Pushing a `v*` tag makes CI create the Release with both packages attached. For a specific build's
+intermediate artifacts, use the Artifacts of that run on
+[Actions](https://github.com/hopper997/romi/actions) (`romi-macos-arm64` / `romi-windows-x64`).
 
 ### macOS: you have to allow the first launch
 
@@ -70,6 +76,19 @@ You only need to allow it once:
    ```
 
 **Since macOS 15, "right-click → Open" no longer bypasses Gatekeeper.** Use one of the two paths above.
+
+### macOS: pasting files needs folder access
+
+Romi needs access to the folder a file lives in, otherwise **pasting produces nothing**.
+The first reuse of a file from Desktop, Documents, Downloads, a removable volume or a network volume
+triggers a system prompt — click **Allow**.
+
+A clipboard history can hold paths from anywhere, so per-folder grants won't cover everything.
+**Granting Full Disk Access is recommended**:
+
+1. **System Settings → Privacy & Security → Full Disk Access**
+2. Click **`+`**, pick `Romi.app`, turn the switch on
+3. **Quit Romi and open it again** — the grant does not apply to an already-running process
 
 ### Windows: the SmartScreen prompt
 

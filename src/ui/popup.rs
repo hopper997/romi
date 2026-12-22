@@ -29,6 +29,9 @@ pub struct Popup {
     /// 刚从历史写回的是哪条。主循环据此跳过「自己写回」引起的那次捕获，
     /// 否则那条会窜到列表顶部、整个列表重排（见 app.rs 的 from_history）。
     restored: Arc<Mutex<Option<i64>>>,
+    /// 缩略图缓存：id → 降采样后的小图。**挂在 Popup 上，窗口一关就释放**。
+    /// 失败也记一条 None，否则坏图每帧都重读一次 BLOB。
+    pub(super) thumbs: std::collections::HashMap<i64, Option<Arc<RenderImage>>>,
     pub(super) mode: Mode,
     /// ⌘⌫ 的拦截订阅（挡住输入框 + 执行删除，见 new）。interceptor 是 App 级的，
     /// 必须存住句柄，弹窗关掉时 drop 掉，不然每次唤起都留一个常驻拦截。
@@ -45,7 +48,8 @@ impl Popup {
     ) -> Self {
         let mut history = History::load(&db).expect("读历史失败");
         history.limit = History::read_limit(&db);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::s().search_placeholder));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(crate::i18n::s().search_placeholder));
         search.read(cx).focus_handle(cx).clone().focus(window, cx);
 
         // 点到弹窗外面就收起来。PopUp 窗口在 App 失去激活时会收到 deactivation，
@@ -82,6 +86,7 @@ impl Popup {
             selected: 0,
             clip,
             restored,
+            thumbs: Default::default(),
             mode,
             _keys: keys,
         };
@@ -145,6 +150,8 @@ impl Popup {
         if ok.is_ok() {
             // 告诉主循环：下一次剪贴板变化是我自己写回的，别当成新复制
             *self.restored.lock().unwrap() = Some(id);
+            // 内容已读进内存并写回，这里只改 items 的时间列，不影响这次复制
+            let _ = self.history.promote(&self.db, id, crate::utils::now_secs());
             window.remove_window();
         }
     }
