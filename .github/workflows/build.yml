@@ -88,6 +88,11 @@ jobs:
       - run: |
           mv dist/romi.exe       "dist/romi-${GITHUB_REF_NAME}-windows-x64.exe"
           mv dist/Romi-macOS-arm64.zip "dist/Romi-${GITHUB_REF_NAME}-macOS-arm64.zip"
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          # 发布说明取 tag 的正文：`git tag -a -F notes.md` 写的那段就是变更内容。
+          # 附注 tag 给 tag 说明，轻量 tag 退化给它指向的 commit 说明，都不会是空的。
+          # checkout 只取一个 ref，附注 tag 的对象不一定在本地，先补一次 fetch。
+          git fetch --tags --force
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -40,6 +40,20 @@ mac 上没有这个工具，`cargo xwin` 也过不去（xwin 只下 CRT/SDK 的�
 Windows 侧代码尚未经过实机验证，第一次跑重点看：
 剪贴板多格式捕获、图片写回、`Ctrl+Shift+C` 在鼠标位置弹窗、混合 DPI 下的落点。
 
+## 发版
+
+发布说明存在 `packaging/notes/vX.Y.Z.md`，**用附注 tag 把它带上去**，CI 会拿 tag 正文当 Release 正文：
+
+```bash
+# 版本号三处要一致：Cargo.toml / Cargo.lock / packaging/Info.plist 的两个 CFBundle*Version
+git tag -a v0.1.1 -F packaging/notes/v0.1.1.md
+git push origin v0.1.1
+```
+
+- **轻量 tag（`git tag v0.1.1`）没有正文**，CI 会退化成用它指向的 commit 说明。要写变更内容就得用 `-a`。
+- workflow 改动要**先推到 master 再打 tag** —— CI 读的是 tag 指向那个提交里的 workflow 版本。
+- 已推过的 tag 重推会被拒；改说明用 `gh release edit <tag> --notes-file <file>`，别强推覆盖已发布的 tag。
+
 ## 图标资源（`icon/`）
 
 | 文件 | 用途 |

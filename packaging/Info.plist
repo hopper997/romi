@@ -5,8 +5,8 @@
   <key>CFBundleName</key><string>Romi</string>
   <key>CFBundleDisplayName</key><string>Romi</string>
   <key>CFBundleIdentifier</key><string>com.romi.clipboard</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>0.1.1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.1</string>
   <key>CFBundleExecutable</key><string>romi</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
